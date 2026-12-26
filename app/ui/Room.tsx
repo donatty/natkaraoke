@@ -6,10 +6,12 @@ import { ArrowLeft, Check, ChevronRight, CircleHelp, Copy, ExternalLink, LoaderC
 import { isConfigured, Song, supabase, youtubeId } from '../../lib/supabase';
 
 declare global { interface Window { YT?: any; onYouTubeIframeAPIReady?: () => void } }
+type SearchResult = { id: string; title: string; channel: string; duration: string; thumbnail: string };
 
 export default function Room({ roomId, guestMode }: { roomId: string; guestMode: boolean }) {
   const [songs, setSongs] = useState<Song[]>([]);
   const [link, setLink] = useState(''); const [nickname, setNickname] = useState(''); const [joined, setJoined] = useState(false);
+  const [search, setSearch] = useState(''); const [results, setResults] = useState<SearchResult[]>([]); const [searching, setSearching] = useState(false);
   const [message, setMessage] = useState(''); const [qr, setQr] = useState(''); const [copied, setCopied] = useState(false);
   const [ready, setReady] = useState(false); const [playing, setPlaying] = useState(false); const [volume, setVolume] = useState(75);
   const player = useRef<any>(null); const busy = useRef(false);
@@ -47,17 +49,34 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
   useEffect(() => { if (player.current?.loadVideoById && current) { player.current.loadVideoById(current.video_id); setPlaying(true); } }, [current?.video_id]);
 
   async function join(e: FormEvent) { e.preventDefault(); if (!nickname.trim()) return; setJoined(true); }
-  async function addSong(e: FormEvent) {
-    e.preventDefault(); setMessage(''); const id = youtubeId(link); if (!id) { setMessage('วางลิงก์ YouTube ให้ถูกต้องก่อนนะ'); return; }
+  async function queueSong(id: string, title: string) {
     if (!supabase) return;
     setMessage('กำลังเพิ่มเพลง…');
-    let title = `YouTube • ${id}`;
-    try { const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`); if (r.ok) title = (await r.json()).title || title; } catch {}
     const { error } = await supabase.from('songs').insert({ room_id: roomId, video_id: id, title, requested_by: nickname.trim() || 'เพื่อน', status: current ? 'queued' : 'playing' });
     if (error) {
       console.error('Supabase song insert failed:', error);
       setMessage(`เพิ่มเพลงไม่สำเร็จ: ${error.message}${error.code ? ` (${error.code})` : ''}`);
-    } else { setMessage('ส่งเพลงเข้าคิวแล้ว! ✨'); setLink(''); }
+    } else { setMessage('ส่งเพลงเข้าคิวแล้ว! ✨'); setLink(''); setResults(results => results.filter(item => item.id !== id)); }
+  }
+  async function addSong(e: FormEvent) {
+    e.preventDefault(); setMessage(''); const id = youtubeId(link); if (!id) { setMessage('วางลิงก์ YouTube ให้ถูกต้องก่อนนะ'); return; }
+    let title = `YouTube • ${id}`;
+    try { const r = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`); if (r.ok) title = (await r.json()).title || title; } catch {}
+    await queueSong(id, title);
+  }
+  async function searchSongs(e: FormEvent) {
+    e.preventDefault();
+    if (search.trim().length < 2) { setMessage('พิมพ์ชื่อเพลงอย่างน้อย 2 ตัวอักษร'); return; }
+    setSearching(true); setMessage(''); setResults([]);
+    try {
+      const response = await fetch(`/api/youtube-search?q=${encodeURIComponent(search.trim())}`);
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'ค้นหาไม่สำเร็จ');
+      setResults(body.results || []);
+      if (!body.results?.length) setMessage('ไม่เจอเพลงที่ค้นหา ลองคำอื่นหรือวางลิงก์ได้เลย');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'ค้นหาไม่สำเร็จ ลองอีกครั้งนะ');
+    } finally { setSearching(false); }
   }
   const skip = async () => { if (!current || !supabase || busy.current) return; busy.current = true; await supabase.from('songs').update({ status: 'played' }).eq('id', current.id); if (queued[0]) await supabase.from('songs').update({ status: 'playing' }).eq('id', queued[0].id); else player.current?.stopVideo(); busy.current = false; };
   const toggle = () => { if (!player.current) return; if (playing) player.current.pauseVideo(); else player.current.playVideo(); };
@@ -66,7 +85,7 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
   if (!isConfigured) return <main className="setup-page"><a className="brand" href="/"><span className="brand-mark"><Music2 size={20}/></span> คืนข้ามปี<span className="brand-dot">.</span></a><div className="setup-card"><span className="setup-icon"><Radio size={26}/></span><div className="eyebrow">เกือบได้เวลาเคานต์ดาวน์</div><h1>ตั้งค่าห้องให้พร้อม<br/>อีกนิดเดียว</h1><p>การเล่นคิวร่วมกันจากหลายมือถือจำเป็นต้องมีฐานข้อมูลกลางแบบเรียลไทม์ เปิดโปรเจกต์ Supabase แล้วใส่ URL และ Anon Key ใน Environment Variables ของ Vercel</p><ol><li>สร้างโปรเจกต์ฟรีที่ <a href="https://supabase.com" target="_blank">supabase.com <ExternalLink size={13}/></a></li><li>รันสคริปต์ SQL ใน <code>supabase/schema.sql</code></li><li>เพิ่มค่าจาก <code>.env.example</code> ใน Vercel แล้ว Deploy ใหม่</li></ol><a className="setup-back" href="/">กลับหน้าแรก <ArrowLeft size={15}/></a></div></main>;
 
   if (guestMode && !joined) return <main className="guest-page"><a className="brand" href="/"><span className="brand-mark"><Music2 size={20}/></span> คืนข้ามปี<span className="brand-dot">.</span></a><form className="guest-card" onSubmit={join}><span className="guest-emoji">🎤</span><div className="eyebrow">YOU’RE INVITED</div><h1>ขอชื่อหน่อย<br/>แล้วส่งเพลงกัน</h1><p>เข้าร่วมห้อง <b>{roomId}</b></p><label htmlFor="nickname">ชื่อที่เพื่อนจะเห็น</label><input id="nickname" value={nickname} onChange={e=>setNickname(e.target.value)} placeholder="เช่น นัท" maxLength={28} autoFocus/><button className="primary-btn" type="submit">เข้าร่วมปาร์ตี้ <ChevronRight size={17}/></button><small>ไม่ต้องสมัครสมาชิก • ข้อมูลไม่ถูกบันทึก</small></form></main>;
-  if (guestMode) return <main className="guest-page"><a className="brand" href="/"><span className="brand-mark"><Music2 size={20}/></span> คืนข้ามปี<span className="brand-dot">.</span></a><section className="guest-card joined-card"><span className="guest-emoji">🎶</span><div className="eyebrow">ห้อง {roomId}</div><h1>ส่งเพลงที่<br/>อยากร้องเลย</h1><p>สวัสดี {nickname} เพลงจะไปต่อท้ายคิวให้เอง</p><form onSubmit={addSong}><label htmlFor="song-link">ลิงก์ YouTube</label><div className="guest-input"><input id="song-link" value={link} onChange={e=>setLink(e.target.value)} placeholder="วางลิงก์เพลงที่นี่"/><button aria-label="เพิ่มเพลง"><Plus size={20}/></button></div><span className="field-hint">รองรับ youtube.com และ youtu.be</span><button className="primary-btn" type="submit">ส่งขึ้นคิว <Sparkles size={16}/></button>{message && <p className="form-message">{message}</p>}</form><div className="guest-queue"><div className="guest-queue-heading">กำลังเล่น <span>{queued.length} เพลงรออยู่</span></div>{queued.slice(0,3).map((song,i)=><div className="guest-song" key={song.id}><span>{String(i+1).padStart(2,'0')}</span><b>{song.title}</b><small>{song.requested_by}</small></div>)}</div><a className="back-link" href={`/room/${encodeURIComponent(roomId)}`}>ดูจอหลัก <ExternalLink size={14}/></a></section></main>;
+  if (guestMode) return <main className="guest-page"><a className="brand" href="/"><span className="brand-mark"><Music2 size={20}/></span> คืนข้ามปี<span className="brand-dot">.</span></a><section className="guest-card joined-card"><span className="guest-emoji">🎶</span><div className="eyebrow">ห้อง {roomId}</div><h1>ส่งเพลงที่<br/>อยากร้องเลย</h1><p>สวัสดี {nickname} เพลงจะไปต่อท้ายคิวให้เอง</p><form onSubmit={addSong}><label htmlFor="song-link">วางลิงก์ YouTube</label><div className="guest-input"><input id="song-link" value={link} onChange={e=>setLink(e.target.value)} placeholder="วางลิงก์เพลงที่นี่"/><button aria-label="เพิ่มเพลง"><Plus size={20}/></button></div><span className="field-hint">รองรับ youtube.com และ youtu.be</span><button className="primary-btn" type="submit">ส่งขึ้นคิว <Sparkles size={16}/></button></form><div className="search-divider"><span>หรือค้นหาเพลง</span></div><form className="song-search" onSubmit={searchSongs}><label htmlFor="song-search">ชื่อเพลงหรือศิลปิน</label><div className="guest-input"><input id="song-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="เช่น แค่คุณ Musketeers"/><button aria-label="ค้นหาเพลง" disabled={searching}>{searching?<LoaderCircle className="spin" size={19}/>:<Music2 size={19}/>}</button></div></form>{message && <p className="form-message">{message}</p>}{results.length>0 && <div className="search-results"><div className="search-results-head">ผลการค้นหา <span>{results.length} เพลง</span></div>{results.map((song,index)=><button className="search-result" key={song.id} type="button" onClick={()=>void queueSong(song.id,song.title)}><span className="result-index">{String(index+1).padStart(2,'0')}</span><img src={song.thumbnail} alt=""/><span className="result-info"><b>{song.title}</b><small>{song.channel}{song.duration?` · ${song.duration}`:''}</small></span><Plus size={17}/></button>)}</div>}<div className="guest-queue"><div className="guest-queue-heading">กำลังเล่น <span>{queued.length} เพลงรออยู่</span></div>{queued.slice(0,3).map((song,i)=><div className="guest-song" key={song.id}><span>{String(i+1).padStart(2,'0')}</span><b>{song.title}</b><small>{song.requested_by}</small></div>)}</div><a className="back-link" href={`/room/${encodeURIComponent(roomId)}`}>ดูจอหลัก <ExternalLink size={14}/></a></section></main>;
 
   return <main className="room-page"><header className="room-nav"><a className="brand" href="/"><span className="brand-mark"><Music2 size={19}/></span> คืนข้ามปี<span className="brand-dot">.</span></a><div className="room-nav-center"><span className="live-dot"/> LIVE <b>{roomId}</b></div><button className="invite-button" onClick={copy}><span><QrCode size={16}/></span>{copied ? 'คัดลอกแล้ว' : 'ชวนเพื่อน'}<Copy size={14}/></button></header>
     <section className="room-heading"><div><div className="eyebrow"><Sparkles size={13}/> PARTY IN SESSION</div><h1>{roomId} <span className="heading-star">✳</span></h1></div><div className="crowd-chip"><Users size={16}/><b>{new Set(songs.map(s=>s.requested_by)).size || 1}</b><span>คนในห้อง</span></div></section>
