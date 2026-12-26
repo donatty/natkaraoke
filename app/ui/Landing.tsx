@@ -6,7 +6,7 @@ import { ArrowUpRight, Disc3, Headphones, Music2, QrCode, Sparkles, Volume2 } fr
 
 const suggestions = ['โต๊ะริม', 'ฤดูที่ฉันเหงา', 'เพื่อนเล่น ไม่เล่นเพื่อน'];
 function makeRoomId(name: string) {
-  const slug = name.trim().toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-|-$/g, '');
+  const slug = name.trim().toLowerCase().normalize('NFKC').replace(/[^a-z0-9ก-๙-]+/g, '-').replace(/^-+|-+$/g, '');
   return slug || Math.random().toString(36).slice(2, 8);
 }
 
