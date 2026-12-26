@@ -24,10 +24,11 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
 
   useEffect(() => { QRCode.toDataURL(`${window.location.origin}/room/${encodeURIComponent(roomId)}?join=1`, { width: 300, margin: 1, color: { dark: '#15111c', light: '#ffffff' } }).then(setQr).catch(() => {}); }, [roomId]);
   useEffect(() => {
-    if (!supabase) return;
+    const client = supabase;
+    if (!client) return;
     void loadSongs();
-    const channel = supabase.channel(`room-${roomId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'songs', filter: `room_id=eq.${roomId}` }, () => void loadSongs()).subscribe();
-    return () => { void supabase.removeChannel(channel); };
+    const channel = client.channel(`room-${roomId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'songs', filter: `room_id=eq.${roomId}` }, () => void loadSongs()).subscribe();
+    return () => { void client.removeChannel(channel); };
   }, [roomId, loadSongs]);
 
   useEffect(() => {
