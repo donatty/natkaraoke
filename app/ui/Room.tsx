@@ -17,7 +17,20 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
   const player = useRef<any>(null); const busy = useRef(false);
   const current = songs.find(s => s.status === 'playing') || null;
   const queued = songs.filter(s => s.status === 'queued').sort((a,b) => a.created_at.localeCompare(b.created_at));
+  const currentRef = useRef<Song | null>(null);
+  const queuedRef = useRef<Song[]>([]);
+  currentRef.current = current;
+  queuedRef.current = queued;
   const inviteUrl = typeof window !== 'undefined' ? `${window.location.origin}/room/${encodeURIComponent(roomId)}?join=1` : '';
+  const advance = useCallback(async () => {
+    const active = currentRef.current;
+    if (!active || !supabase || busy.current) return;
+    busy.current = true;
+    const next = queuedRef.current[0];
+    const { error } = await supabase.from('songs').update({ status: 'played' }).eq('id', active.id);
+    if (!error && next) await supabase.from('songs').update({ status: 'playing' }).eq('id', next.id);
+    busy.current = false;
+  }, []);
   const loadSongs = useCallback(async () => {
     if (!supabase) return;
     const { data } = await supabase.from('songs').select('*').eq('room_id', roomId).neq('status', 'played').order('created_at');
@@ -34,19 +47,35 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
   }, [roomId, loadSongs]);
 
   useEffect(() => {
-    if (guestMode || !supabase || !current || busy.current) return;
+    if (guestMode || !supabase) return;
+    let cancelled = false;
     const boot = () => {
-      if (!window.YT?.Player || player.current) return;
-      player.current = new window.YT.Player('youtube-player', { videoId: current.video_id, playerVars: { autoplay: 1, controls: 1, rel: 0, modestbranding: 1, playsinline: 1 }, events: {
-        onReady: (e: any) => { setReady(true); e.target.setVolume(volume); e.target.playVideo(); setPlaying(true); },
-        onStateChange: async (e: any) => { if (e.data === 1) setPlaying(true); if (e.data === 2) setPlaying(false); if (e.data === 0 && supabase && current) { busy.current = true; await supabase.from('songs').update({ status: 'played' }).eq('id', current.id); const next = queued[0]; if (next) await supabase.from('songs').update({ status: 'playing' }).eq('id', next.id); busy.current = false; } },
+      if (cancelled || !window.YT?.Player || player.current) return;
+      player.current = new window.YT.Player('youtube-player', { playerVars: { autoplay: 1, controls: 1, rel: 0, modestbranding: 1, playsinline: 1 }, events: {
+        onReady: (e: any) => { setReady(true); e.target.setVolume(volume); },
+        onStateChange: (e: any) => {
+          if (e.data === 1) setPlaying(true);
+          if (e.data === 2 || e.data === 0) setPlaying(false);
+          if (e.data === 0) void advance();
+        },
+        onError: () => { void advance(); },
       } });
     };
-    if (window.YT?.Player) boot(); else { const old = document.querySelector('script[src="https://www.youtube.com/iframe_api"]'); if (!old) { const script = document.createElement('script'); script.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(script); } window.onYouTubeIframeAPIReady = boot; }
-    return () => { if (player.current) { player.current.destroy(); player.current = null; setReady(false); } };
-  }, [current?.video_id, guestMode]);
+    if (window.YT?.Player) boot();
+    else {
+      const existing = document.querySelector('script[src="https://www.youtube.com/iframe_api"]');
+      if (!existing) { const script = document.createElement('script'); script.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(script); }
+      const previous = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { previous?.(); boot(); };
+    }
+    return () => { cancelled = true; if (player.current) { player.current.destroy(); player.current = null; setReady(false); } };
+  }, [advance, guestMode]);
 
-  useEffect(() => { if (player.current?.loadVideoById && current) { player.current.loadVideoById(current.video_id); setPlaying(true); } }, [current?.video_id]);
+  useEffect(() => {
+    if (guestMode || !ready || !player.current || !current) return;
+    player.current.loadVideoById(current.video_id);
+    setPlaying(true);
+  }, [current?.video_id, guestMode, ready]);
 
   async function join(e: FormEvent) { e.preventDefault(); if (!nickname.trim()) return; setJoined(true); }
   async function queueSong(id: string, title: string) {
@@ -78,7 +107,7 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
       setMessage(error instanceof Error ? error.message : 'ค้นหาไม่สำเร็จ ลองอีกครั้งนะ');
     } finally { setSearching(false); }
   }
-  const skip = async () => { if (!current || !supabase || busy.current) return; busy.current = true; await supabase.from('songs').update({ status: 'played' }).eq('id', current.id); if (queued[0]) await supabase.from('songs').update({ status: 'playing' }).eq('id', queued[0].id); else player.current?.stopVideo(); busy.current = false; };
+  const skip = async () => { if (!current || !supabase || busy.current) return; await advance(); if (!queuedRef.current.length) player.current?.stopVideo(); };
   const toggle = () => { if (!player.current) return; if (playing) player.current.pauseVideo(); else player.current.playVideo(); };
   const copy = async () => { await navigator.clipboard.writeText(inviteUrl); setCopied(true); setTimeout(() => setCopied(false), 1800); };
 
