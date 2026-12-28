@@ -29,10 +29,17 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
     busy.current = true;
     const next = queuedRef.current[0];
     const { error } = await supabase.from('songs').update({ status: 'played' }).eq('id', active.id);
-    if (!error && next) await supabase.from('songs').update({ status: 'playing' }).eq('id', next.id);
-    if (!next) setPlaying(false);
+    if (!error && next) {
+      await supabase.from('songs').update({ status: 'playing' }).eq('id', next.id);
+      setPlaying(true);
+      await supabase.from('room_controls').upsert({ room_id: roomId, is_playing: true }, { onConflict: 'room_id' });
+    }
+    if (!next) {
+      setPlaying(false);
+      await supabase.from('room_controls').upsert({ room_id: roomId, is_playing: false }, { onConflict: 'room_id' });
+    }
     busy.current = false;
-  }, []);
+  }, [roomId]);
   const loadSongs = useCallback(async () => {
     if (!supabase) return;
     const { data } = await supabase.from('songs').select('*').eq('room_id', roomId).neq('status', 'played').order('created_at');
@@ -105,9 +112,9 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
 
   useEffect(() => {
     if (guestMode || !ready || !player.current || !current) return;
-    if (playing) player.current.loadVideoById(current.video_id);
-    else player.current.cueVideoById(current.video_id);
-  }, [current?.video_id, guestMode, playing, ready]);
+    player.current.loadVideoById(current.video_id);
+    setPlaying(true);
+  }, [current?.video_id, guestMode, ready]);
 
   async function join(e: FormEvent) { e.preventDefault(); if (!nickname.trim()) return; setJoined(true); }
   async function queueSong(id: string, title: string) {
@@ -146,7 +153,7 @@ export default function Room({ roomId, guestMode }: { roomId: string; guestMode:
     if (error) setMessage(`รีโมตใช้ไม่ได้: ${error.message}`);
   };
   const toggle = () => { const next = !playing; setPlaying(next); if (player.current) { if (next) player.current.playVideo(); else player.current.pauseVideo(); } void saveRoomControl({ is_playing: next }); };
-  const remoteSkip = () => { if (current) void saveRoomControl({ skip_nonce: crypto.randomUUID() }); };
+  const remoteSkip = () => { if (current) { setPlaying(true); void saveRoomControl({ is_playing: true, skip_nonce: crypto.randomUUID() }); } };
   const copy = async () => { await navigator.clipboard.writeText(inviteUrl); setCopied(true); setTimeout(() => setCopied(false), 1800); };
 
   if (!isConfigured) return <main className="setup-page"><a className="brand" href="/"><span className="brand-mark"><Music2 size={20}/></span> คืนข้ามปี<span className="brand-dot">.</span></a><div className="setup-card"><span className="setup-icon"><Radio size={26}/></span><div className="eyebrow">เกือบได้เวลาเคานต์ดาวน์</div><h1>ตั้งค่าห้องให้พร้อม<br/>อีกนิดเดียว</h1><p>การเล่นคิวร่วมกันจากหลายมือถือจำเป็นต้องมีฐานข้อมูลกลางแบบเรียลไทม์ เปิดโปรเจกต์ Supabase แล้วใส่ URL และ Anon Key ใน Environment Variables ของ Vercel</p><ol><li>สร้างโปรเจกต์ฟรีที่ <a href="https://supabase.com" target="_blank">supabase.com <ExternalLink size={13}/></a></li><li>รันสคริปต์ SQL ใน <code>supabase/schema.sql</code></li><li>เพิ่มค่าจาก <code>.env.example</code> ใน Vercel แล้ว Deploy ใหม่</li></ol><a className="setup-back" href="/">กลับหน้าแรก <ArrowLeft size={15}/></a></div></main>;
