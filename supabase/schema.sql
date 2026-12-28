@@ -19,3 +19,21 @@ create policy "Anyone can advance queue" on public.songs for update to anon, aut
 grant select, insert, update on public.songs to anon, authenticated;
 alter table public.songs replica identity full;
 do $$ begin alter publication supabase_realtime add table public.songs; exception when duplicate_object then null; end $$;
+
+create table if not exists public.room_controls (
+  room_id text primary key check (char_length(room_id) between 1 and 64),
+  is_playing boolean not null default true,
+  volume integer not null default 75 check (volume between 0 and 100),
+  skip_nonce uuid,
+  updated_at timestamptz not null default now()
+);
+alter table public.room_controls enable row level security;
+drop policy if exists "Anyone can read room controls" on public.room_controls;
+create policy "Anyone can read room controls" on public.room_controls for select to anon, authenticated using (true);
+drop policy if exists "Anyone can change room controls" on public.room_controls;
+create policy "Anyone can change room controls" on public.room_controls for insert to anon, authenticated with check (true);
+drop policy if exists "Anyone can update room controls" on public.room_controls;
+create policy "Anyone can update room controls" on public.room_controls for update to anon, authenticated using (true) with check (true);
+grant select, insert, update on public.room_controls to anon, authenticated;
+alter table public.room_controls replica identity full;
+do $$ begin alter publication supabase_realtime add table public.room_controls; exception when duplicate_object then null; end $$;
